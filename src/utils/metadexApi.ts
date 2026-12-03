@@ -3,10 +3,12 @@
  * Base URL can be overridden via REACT_APP_METADEXA_API_BASE (e.g. http://localhost:5000).
  */
 
-export const METADEXA_API_BASE =
-  typeof process.env.REACT_APP_METADEXA_API_BASE === 'string' && process.env.REACT_APP_METADEXA_API_BASE.length > 0
-    ? process.env.REACT_APP_METADEXA_API_BASE.replace(/\/$/, '')
-    : 'https://api.metadexa.io'
+// export const METADEXA_API_BASE =
+//   typeof process.env.REACT_APP_METADEXA_API_BASE === 'string' && process.env.REACT_APP_METADEXA_API_BASE.length > 0
+//     ? process.env.REACT_APP_METADEXA_API_BASE.replace(/\/$/, '')
+//     : 'http://localhost:4000'
+
+export const METADEXA_API_BASE = 'http://localhost:4000'
 
 // Address the Metadex API expects for native ETH
 export const METADEX_NATIVE_TOKEN = '0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE'
@@ -59,6 +61,16 @@ export async function verifyTransactionWithMetadex(body: VerifyTransactionBody):
   }
 }
 
+export interface ReferralAuthProof {
+  message: string
+  signature: string
+}
+
+/** Error thrown on HTTP 401 so callers can clear the stored proof (`err.status === 401`). */
+function unauthorized() {
+  return Object.assign(new Error('Unauthorized'), { status: 401 })
+}
+
 export interface CheckReferrerResult {
   isReferrer: boolean
 }
@@ -67,13 +79,14 @@ export interface CheckReferrerResult {
  * Check whether the given address is already registered as a referrer.
  * Returns { isRegistered: true } when the address has an active referral account.
  */
-export async function checkReferrer(address: string): Promise<CheckReferrerResult> {
+export async function checkReferrer(address: string, auth?: ReferralAuthProof): Promise<CheckReferrerResult> {
   const url = `${METADEXA_API_BASE}/v1/checkReferrer`
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ address }),
+    body: JSON.stringify({ address, from: address, ...auth }),
   })
+  if (res.status === 401) throw unauthorized()
   if (!res.ok) {
     console.warn('[Metadex] checkReferrer failed:', res.status, await res.text())
     return { isReferrer: false }
@@ -85,13 +98,17 @@ export async function checkReferrer(address: string): Promise<CheckReferrerResul
  * Registers the connected address as a referrer.
  * POST /v1/registerReferrer  { from: referrerAddress }
  */
-export async function registerReferrer(referrerAddress: string): Promise<{ success: boolean; message?: string }> {
+export async function registerReferrer(
+  referrerAddress: string,
+  auth?: ReferralAuthProof
+): Promise<{ success: boolean; message?: string }> {
   const url = `${METADEXA_API_BASE}/v1/registerReferrer`
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ from: referrerAddress }),
+    body: JSON.stringify({ from: referrerAddress, ...auth }),
   })
+  if (res.status === 401) throw unauthorized()
   if (!res.ok) throw new Error('Registration failed')
   return res.json()
 }
@@ -140,7 +157,8 @@ export interface ReferrerStatsResponse {
  */
 export async function getReferrerStats(
   from: string,
-  opts?: { page?: number; rows?: number }
+  opts?: { page?: number; rows?: number },
+  auth?: ReferralAuthProof
 ): Promise<ReferrerStatsResponse> {
   const page = opts?.page != null ? Math.trunc(Number(opts.page)) : 1
   const resolvedPage = Number.isFinite(page) && page > 0 ? page : 1
@@ -151,8 +169,9 @@ export async function getReferrerStats(
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ from, page: resolvedPage, rows: resolvedRows }),
+    body: JSON.stringify({ from, page: resolvedPage, rows: resolvedRows, ...auth }),
   })
+  if (res.status === 401) throw unauthorized()
   if (!res.ok) {
     console.warn('[Metadex] getReferrerStats failed:', res.status, await res.text())
     return {

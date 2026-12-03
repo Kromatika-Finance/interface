@@ -3,6 +3,7 @@ import { ButtonLight, ButtonPrimary } from 'components/Button'
 import { GreyCard } from 'components/Card'
 import { AutoColumn } from 'components/Column'
 import Row, { RowBetween } from 'components/Row'
+import { useReferralAuth } from 'hooks/useReferralAuth'
 import { useActiveWeb3React } from 'hooks/web3'
 import { ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, CheckCircle, Copy, ExternalLink } from 'react-feather'
@@ -306,6 +307,8 @@ const StatValue = styled(Text)`
 export default function Referral() {
   const { account } = useActiveWeb3React()
   const toggleWalletModal = useWalletModalToggle()
+  const { auth, sign, isSigning, clear } = useReferralAuth()
+  const clearIf401 = useCallback((err: any) => err?.status === 401 && clear(), [clear])
 
   const [isRegistered, setIsRegistered] = useState(false)
   const [isCheckingRegistration, setIsCheckingRegistration] = useState(false)
@@ -333,14 +336,16 @@ export default function Referral() {
   const statsLoadedForAccountRef = useRef<string | null>(null)
 
   useEffect(() => {
+    if (!auth) return
     let cancelled = false
     setIsCheckingRegistration(true)
-    checkReferrer(account ?? '')
+    checkReferrer(account ?? '', auth)
       .then((result) => {
         if (result.isReferrer) setIsRegistered(true)
         else setIsRegistered(false)
       })
-      .catch(() => {
+      .catch((err) => {
+        clearIf401(err)
         if (!cancelled) setIsRegistered(false)
       })
       .finally(() => {
@@ -349,7 +354,7 @@ export default function Referral() {
     return () => {
       cancelled = true
     }
-  }, [account])
+  }, [account, auth, clearIf401])
 
   const applyReferrerStats = useCallback((data: ReferrerStatsResponse) => {
     const s = data.stats
@@ -362,7 +367,7 @@ export default function Referral() {
   }, [])
 
   useEffect(() => {
-    if (!account) {
+    if (!account || !auth) {
       prevAccountRef.current = account
       statsLoadedForAccountRef.current = null
       return
@@ -385,13 +390,14 @@ export default function Referral() {
       setIsFetchingPage(true)
     }
 
-    getReferrerStats(account, { page: currentPage, rows: rowsPerPage })
+    getReferrerStats(account, { page: currentPage, rows: rowsPerPage }, auth)
       .then((data) => {
         if (cancelled) return
         applyReferrerStats(data)
         statsLoadedForAccountRef.current = account
       })
-      .catch(() => {
+      .catch((err) => {
+        clearIf401(err)
         if (!cancelled) setTransactions([])
       })
       .finally(() => {
@@ -403,28 +409,29 @@ export default function Referral() {
     return () => {
       cancelled = true
     }
-  }, [account, currentPage, rowsPerPage, applyReferrerStats])
+  }, [account, auth, currentPage, rowsPerPage, applyReferrerStats, clearIf401])
 
   const referralLink =
     account && referralCode ? `${window.location.origin}/swap/r/${referralCode}` : account ? 'Fetching code...' : ''
 
   const handleRegister = useCallback(async () => {
-    if (!account) return
+    if (!account || !auth) return
     setIsRegistering(true)
     setRegisterError(null)
     try {
-      await registerReferrer(account)
+      await registerReferrer(account, auth)
       setIsRegistered(true)
-      const data = await getReferrerStats(account, { page: 1, rows: rowsPerPage })
+      const data = await getReferrerStats(account, { page: 1, rows: rowsPerPage }, auth)
       applyReferrerStats(data)
       statsLoadedForAccountRef.current = account
       if (currentPage !== 1) setCurrentPage(1)
     } catch (err: any) {
+      clearIf401(err)
       setRegisterError(err?.message ?? 'Registration failed. Please try again.')
     } finally {
       setIsRegistering(false)
     }
-  }, [account, applyReferrerStats, currentPage, rowsPerPage])
+  }, [account, auth, applyReferrerStats, clearIf401, currentPage, rowsPerPage])
 
   const handleCopy = useCallback(() => {
     if (!referralLink || !referralCode) return
@@ -491,6 +498,15 @@ export default function Referral() {
             <ButtonLight onClick={toggleWalletModal} style={{ width: 'fit-content', padding: '10px 28px' }}>
               <Trans>Connect Wallet</Trans>
             </ButtonLight>
+          </ConnectWalletWrapper>
+        ) : !auth ? (
+          <ConnectWalletWrapper>
+            <TYPE.body color="text3">
+              <Trans>Sign a message to prove you own this wallet. No transaction is sent.</Trans>
+            </TYPE.body>
+            <ButtonPrimary onClick={sign} disabled={isSigning} style={{ width: 'fit-content', padding: '10px 28px' }}>
+              <Trans>Sign to continue</Trans>
+            </ButtonPrimary>
           </ConnectWalletWrapper>
         ) : (
           <AutoColumn gap="md" style={{ width: '100%' }}>
